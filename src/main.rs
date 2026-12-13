@@ -263,7 +263,9 @@ fn sync_settings(ui: &AppWindow, state: &State) {
 fn apply(ui: &AppWindow, update: Update) {
     ui.set_capture_running(update.capture_running);
     ui.set_capture_port(update.capture_port as i32);
-    ui.set_busy(false);
+    if update.foreground_completed {
+        ui.set_busy(false);
+    }
     ui.set_queued_count(update.queued.min(i32::MAX as usize) as i32);
     if update.sync_settings {
         sync_settings(ui, &update.state);
@@ -307,7 +309,10 @@ fn apply(ui: &AppWindow, update: Update) {
     }
 }
 fn send(ui: &AppWindow, sender: &Sender<Command>, command: Command) {
-    let busy = !matches!(command, Command::Refresh);
+    let busy = command.is_foreground();
+    if busy && ui.get_busy() {
+        return;
+    }
     if let Err(e) = sender.send(command) {
         ui.set_message(format!("The background worker stopped: {e}").into());
     } else if busy {
@@ -976,7 +981,26 @@ mod ui_tests {
             assert_eq!(ui.get_page(), page, "{label} navigation");
         }
         ui.set_default_folder("C:\\PDFs".into());
-        activate("+ New printer");
+        // Exercise a real pointer press/release path, not just accessibility.
+        let button = ElementHandle::find_by_accessible_label(&ui, "+ New printer")
+            .find(|element| element.accessible_role() == Some(AccessibleRole::Button))
+            .expect("new printer button");
+        let origin = button.absolute_position();
+        let size = button.size();
+        assert!(size.width > 0.0 && size.height > 0.0);
+        let position =
+            slint::LogicalPosition::new(origin.x + size.width / 2.0, origin.y + size.height / 2.0);
+        use slint::platform::{PointerEventButton, WindowEvent};
+        ui.window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
+        ui.window().dispatch_event(WindowEvent::PointerPressed {
+            position,
+            button: PointerEventButton::Left,
+        });
+        ui.window().dispatch_event(WindowEvent::PointerReleased {
+            position,
+            button: PointerEventButton::Left,
+        });
         assert!(ui.get_editor());
         assert_eq!(
             ElementHandle::find_by_accessible_label(&ui, "Printers")
@@ -1030,5 +1054,31 @@ mod ui_tests {
         assert_eq!(ui.get_pattern(), "Invoice_{date}_{counter}");
         activate("Cancel");
         ui.hide().expect("hide");
+
+        // Background refresh/capture events must not unlock a pending action.
+        let (tx, rx) = std::sync::mpsc::channel();
+        send(&ui, &tx, Command::Test("one".into()));
+        assert!(ui.get_busy());
+        send(&ui, &tx, Command::Test("one".into()));
+        assert!(matches!(rx.try_recv(), Ok(Command::Test(_))));
+        assert!(rx.try_recv().is_err(), "duplicate operation was queued");
+        for foreground_completed in [false, true] {
+            apply(
+                &ui,
+                Update {
+                    foreground_completed,
+                    state: state.clone(),
+                    message: String::new(),
+                    editor: None,
+                    close_editor: false,
+                    sync_settings: false,
+                    queued: 0,
+                    capture_running: true,
+                    capture_port: 0,
+                    editor_health: None,
+                },
+            );
+            assert_eq!(ui.get_busy(), !foreground_completed);
+        }
     }
 }

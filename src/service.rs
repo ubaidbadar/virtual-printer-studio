@@ -53,7 +53,16 @@ pub enum Command {
     ClearHistory,
     Shutdown,
 }
+impl Command {
+    pub fn is_foreground(&self) -> bool {
+        !matches!(
+            self,
+            Self::Refresh | Self::Scan | Self::CaptureError(_) | Self::Shutdown
+        )
+    }
+}
 pub struct Update {
+    pub foreground_completed: bool,
     pub state: State,
     pub message: String,
     pub editor: Option<Printer>,
@@ -98,8 +107,16 @@ impl Service {
             let mut capture=match start_capture(&mut state,&path,root.clone(),routes.clone(),tx_actions.clone(),pending.clone()) {
                 Ok(server)=>server,Err(e)=>{let _=tx_actions.send(Command::CaptureError(format!("{e:#}")));None}
             };
-            while let Ok(command)=rx.recv(){
+            loop {
+                // Reconcile the durable inbox periodically even if a file-system
+                // event was missed or the watcher could not be installed.
+                let command=match rx.recv_timeout(std::time::Duration::from_secs(30)) {
+                    Ok(command)=>command,
+                    Err(mpsc::RecvTimeoutError::Timeout)=>Command::Scan,
+                    Err(mpsc::RecvTimeoutError::Disconnected)=>break,
+                };
                 if matches!(command,Command::Shutdown){break;}
+                let foreground_completed=command.is_foreground();
                 let sync_settings=matches!(&command,Command::Settings{..});
                 let scan_after=matches!(&command,Command::SaveProfile{..}|Command::Relocate{..}|Command::Repair(_)|Command::Toggle(_,true)|Command::SetAll(true));
                 let mut edit=None;let mut close=false;let mut editor_health=None;
@@ -213,7 +230,7 @@ impl Service {
                 let mut new_watch=false;
                 if let Some(watcher)=watcher.as_mut(){for p in &state.printers{let dir=root.join("jobs").join(&p.id);let _=fs::create_dir_all(&dir);let _=fs::create_dir_all(root.join("acks").join(&p.id));if dir.is_dir() && !watched.contains(&p.id){match watcher.watch(&dir,RecursiveMode::Recursive){Ok(())=>{watched.insert(p.id.clone());new_watch=true;},Err(e)=>platform::log(&log,&format!("Cannot watch capture folder: {e}"))}}}}
                 let queued=state.printers.iter().map(|p|pending_for(&root,&p.id)).sum();
-                sink(Update{state:state.clone(),message,editor:edit,close_editor:close,sync_settings,queued,capture_running:capture.is_some(),capture_port:state.capture_port,editor_health});
+                sink(Update{foreground_completed,state:state.clone(),message,editor:edit,close_editor:close,sync_settings,queued,capture_running:capture.is_some(),capture_port:state.capture_port,editor_health});
                 if new_watch || scan_after {let _=tx_actions.send(Command::Scan);}
             }
         })?;
