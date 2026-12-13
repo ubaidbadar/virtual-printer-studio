@@ -981,7 +981,28 @@ mod ui_tests {
             assert_eq!(ui.get_page(), page, "{label} navigation");
         }
         ui.set_default_folder("C:\\PDFs".into());
-        activate("+ New printer");
+        // Exercise a real pointer press/release path, not just accessibility.
+        let button = ElementHandle::find_by_accessible_label(&ui, "+ New printer")
+            .find(|element| element.accessible_role() == Some(AccessibleRole::Button))
+            .expect("new printer button");
+        let origin = button.absolute_position();
+        let size = button.size();
+        assert!(size.width > 0.0 && size.height > 0.0);
+        let position = slint::LogicalPosition::new(
+            origin.x + size.width / 2.0,
+            origin.y + size.height / 2.0,
+        );
+        use slint::platform::{PointerEventButton, WindowEvent};
+        ui.window()
+            .dispatch_event(WindowEvent::PointerMoved { position });
+        ui.window().dispatch_event(WindowEvent::PointerPressed {
+            position,
+            button: PointerEventButton::Left,
+        });
+        ui.window().dispatch_event(WindowEvent::PointerReleased {
+            position,
+            button: PointerEventButton::Left,
+        });
         assert!(ui.get_editor());
         assert_eq!(
             ElementHandle::find_by_accessible_label(&ui, "Printers")
