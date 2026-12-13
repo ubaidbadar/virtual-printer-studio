@@ -988,10 +988,8 @@ mod ui_tests {
         let origin = button.absolute_position();
         let size = button.size();
         assert!(size.width > 0.0 && size.height > 0.0);
-        let position = slint::LogicalPosition::new(
-            origin.x + size.width / 2.0,
-            origin.y + size.height / 2.0,
-        );
+        let position =
+            slint::LogicalPosition::new(origin.x + size.width / 2.0, origin.y + size.height / 2.0);
         use slint::platform::{PointerEventButton, WindowEvent};
         ui.window()
             .dispatch_event(WindowEvent::PointerMoved { position });
