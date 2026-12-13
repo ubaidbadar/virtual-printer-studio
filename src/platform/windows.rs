@@ -70,11 +70,11 @@ pub fn native_action(action: &str, printer: &Printer, port: u16, _data: &Path) -
     // until elevation finishes so the checked script cannot be changed.
     let _locked = prepare_installer(&script_path, &script)?;
     let arguments = format!(
-        "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"{}\"",
+        "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{}\"",
         script_path.display()
     );
     let wrapper = format!(
-        "$ErrorActionPreference='Stop'; try {{$p=Start-Process -FilePath powershell.exe -Verb RunAs -ArgumentList {} -Wait -PassThru; exit $p.ExitCode}} catch {{Write-Error $_; exit 1}}",
+        "$ErrorActionPreference='Stop'; try {{$p=Start-Process -FilePath powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList {} -Wait -PassThru; exit $p.ExitCode}} catch {{Write-Error $_; exit 1}}",
         literal(&arguments)
     );
     let output = powershell(&wrapper)?;
